@@ -69,7 +69,7 @@ final class OrdenesTrabajoControlador
                     (int) ($usuario['idUsuario'] ?? 0)
                 );
                 $mensajeRespuesta = match ($asignacion['estadoNotificacion']) {
-                    'enviada' => 'Orden asignada. Firebase aceptó la notificación del técnico.',
+                    'enviada' => 'Orden asignada correctamente. Aviso enviado al técnico.',
                     'pendiente' => 'Orden asignada. La notificación quedó pendiente para el worker.',
                     'fallida' => 'Orden asignada. El envío push falló y requiere revisión.',
                     default => 'Orden asignada. No se confirmó el envío de la notificación.',
