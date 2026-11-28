@@ -37,6 +37,10 @@ final class OrdenesTrabajoControlador
                     'http://localhost:5173',
                     'http://127.0.0.1:5173',
                 ];
+                $origenProduccion = getenv('ALKIRA_ORIGEN_WEB');
+                if (is_string($origenProduccion) && str_starts_with($origenProduccion, 'https://')) {
+                    $origenesPermitidos[] = rtrim($origenProduccion, '/');
+                }
                 if ($sitio === 'cross-site' ||
                     ($origen !== '' && !in_array($origen, $origenesPermitidos, true))) {
                     $this->responder(403, ['mensaje' => 'Origen de solicitud no permitido.']);
