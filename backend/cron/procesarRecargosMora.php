@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /**
  * ALKIRA HU02.3: proceso independiente de recargos por mora.
+ * Conexiones permitidas: MySQL local o Railway mediante autorizacion explicita.
  *
  * php backend/cron/procesarRecargosMora.php --simular
  * php backend/cron/procesarRecargosMora.php --probar
@@ -52,35 +53,88 @@ require_once dirname(__DIR__) . '/config/Conexion.php';
 require_once dirname(__DIR__) . '/services/RecargosMoraServicio.php';
 
 try {
-    $rutaConfiguracion = dirname(__DIR__)
-        . '/config/baseDatos.local.php';
+    // La base local es el destino predeterminado.
+    // Railway requiere seleccion explicita y credenciales completas.
+    $baseEsperada = getenv('ALKIRA_CRON_RECARGOS_BASE_ESPERADA');
 
-    if (!is_file($rutaConfiguracion)) {
-        throw new RuntimeException('Falta la configuración local de MySQL.');
+    if ($baseEsperada === false || $baseEsperada === '') {
+        $baseEsperada = 'alkira';
     }
 
-    $configuracion = require $rutaConfiguracion;
-
-    if (
-        !is_array($configuracion)
-        || !in_array(
-            $configuracion['servidor'] ?? null,
-            ['127.0.0.1', 'localhost', '::1'],
-            true
-        )
-        || ($configuracion['baseDatos'] ?? null) !== 'alkira'
-    ) {
+    if (!in_array($baseEsperada, ['alkira', 'railway'], true)) {
         throw new RuntimeException(
-            'El proceso está limitado a la base MySQL local alkira.'
+            'La base esperada no esta autorizada.'
         );
+    }
+
+    if ($baseEsperada === 'alkira') {
+        $rutaConfiguracion = dirname(__DIR__)
+            . '/config/baseDatos.local.php';
+
+        if (!is_file($rutaConfiguracion)) {
+            throw new RuntimeException(
+                'Falta la configuracion local de MySQL.'
+            );
+        }
+
+        $configuracion = require $rutaConfiguracion;
+
+        if (
+            !is_array($configuracion)
+            || !in_array(
+                $configuracion['servidor'] ?? null,
+                ['127.0.0.1', 'localhost', '::1'],
+                true
+            )
+            || ($configuracion['baseDatos'] ?? null) !== 'alkira'
+        ) {
+            throw new RuntimeException(
+                'La tarea local solo admite MySQL local: alkira.'
+            );
+        }
+    } else {
+        // No se permiten ensayos transaccionales sobre Railway.
+        // Utilizar --simular para consultas sin escritura.
+        if ($modo === '--probar') {
+            throw new RuntimeException(
+                'El modo --probar solo se admite en la base local.'
+            );
+        }
+
+        foreach (
+            [
+                'MYSQLHOST',
+                'MYSQLPORT',
+                'MYSQLDATABASE',
+                'MYSQLUSER',
+                'MYSQLPASSWORD'
+            ] as $variable
+        ) {
+            $valor = getenv($variable);
+
+            if ($valor === false || $valor === '') {
+                throw new RuntimeException(
+                    'Falta la variable de Railway: ' . $variable
+                );
+            }
+        }
+
+        if (getenv('MYSQLDATABASE') !== 'railway') {
+            throw new RuntimeException(
+                'La configuracion de Railway apunta a otra base.'
+            );
+        }
     }
 
     $conexion = Conexion::obtenerConexion();
 
     if (
-        $conexion->query('SELECT DATABASE()')->fetchColumn() !== 'alkira'
+        $conexion->query('SELECT DATABASE()')->fetchColumn()
+        !== $baseEsperada
     ) {
-        throw new RuntimeException('La conexión usa otra base de datos.');
+        throw new RuntimeException(
+            'La conexion usa una base distinta de la esperada.'
+        );
     }
 
     $servicio = new RecargosMoraServicio($conexion);
