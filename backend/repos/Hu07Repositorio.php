@@ -176,6 +176,13 @@ final class Hu07Repositorio
             $id=(int)$this->db->lastInsertId();
             $op=$this->db->prepare('INSERT INTO hu07_opciones(id_votacion,texto,posicion) VALUES (?,?,?)');
             foreach($opciones as $i=>$texto) $op->execute([$id,$texto,$i+1]);
+            // Solo se genera la alerta al crear la votacion. El procesador FCM
+            // conserva la cola desactivada por defecto y filtrada por ID.
+            $notificar=$this->db->prepare("INSERT INTO notificaciones_push_log
+                (id_usuario,titulo,mensaje,estado_envio) VALUES (?,?,?,'pendiente')");
+            $mensaje=mb_substr('Nueva votación: '.$titulo.'. Inicia el '.$inicio.'. Consulta Comunidad y Votaciones.',0,500);
+            foreach($this->destinatarios($inmueble) as $idResidente)
+                $notificar->execute([$idResidente,'Nueva votación ALKIRA',$mensaje]);
             $this->db->commit();return $id;
         }catch(Throwable $e){$this->db->rollBack();throw $e;}
     }
