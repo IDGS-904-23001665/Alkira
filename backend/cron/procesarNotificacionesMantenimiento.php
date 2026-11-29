@@ -240,4 +240,18 @@ try {
     }
 }
 
+// HU07 comparte este proceso con HU06; se preservan las variables, bloqueo
+// y flujo de mantenimiento existentes. Sin nuevos workers en Railway.
+if (getenv('ALKIRA_FCM_HU07_ACTIVO') === '1') {
+    require_once dirname(__DIR__) . '/repos/Hu07Repositorio.php';
+    require_once dirname(__DIR__) . '/services/ProcesadorHu07Fcm.php';
+    try {
+        ProcesadorHu07Fcm::ejecutar();
+    } catch (Throwable $error) {
+        error_log('HU07 FCM: ' . get_class($error) . ': ' . $error->getMessage());
+        fwrite(STDERR, "HU07: revisa la configuración de la cola FCM." . PHP_EOL);
+        $codigoSalida = 1;
+    }
+}
+
 exit($codigoSalida);
