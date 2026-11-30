@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/repos/ComprobantesMovilRepositorio.php';
 
-/** HU03.1: recepción autenticada de comprobantes de inquilinos. */
 final class ComprobantesMovilControlador
 {
     private const LIMITE = 5242880; // 5 MiB
@@ -46,7 +45,11 @@ final class ComprobantesMovilControlador
         }
         $archivo = $_FILES['comprobante'] ?? null;
         if (!is_array($archivo) || is_array($archivo['error'] ?? null) ||
-            (int) ($archivo['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK ||
+            (int) ($archivo['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            $this->json(422, ['mensaje' => 'Es obligatorio adjuntar el archivo del comprobante (PDF, JPG o PNG).']);
+            return;
+        }
+        if ((int) $archivo['error'] !== UPLOAD_ERR_OK ||
             !isset($archivo['tmp_name'], $archivo['size']) ||
             !is_string($archivo['tmp_name']) ||
             !is_uploaded_file($archivo['tmp_name']) ||
@@ -68,17 +71,28 @@ final class ComprobantesMovilControlador
             return;
         }
         [$extension, $tipo] = $permitidos[$mime];
-        $configArchivo = dirname(__DIR__) . '/config/comprobantes.local.php';
-        if (!is_file($configArchivo)) {
-            throw new RuntimeException('Falta configuración local de almacenamiento de comprobantes.');
+
+        $directorio = getenv('ALKIRA_COMPROBANTES_DIR');
+        if (!is_string($directorio) || trim($directorio) === '') {
+            $configArchivo = dirname(__DIR__) . '/config/comprobantes.local.php';
+            if (is_file($configArchivo)) {
+                $config = require $configArchivo;
+                $directorio = is_array($config) ? ($config['directorioPrivado'] ?? null) : null;
+            }
         }
-        $config = require $configArchivo;
-        $directorio = is_array($config) ? ($config['directorioPrivado'] ?? null) : null;
-        if (!is_string($directorio) || !is_dir($directorio) || !is_writable($directorio)) {
+        if (!is_string($directorio) || trim($directorio) === '') {
+            throw new RuntimeException('Falta configurar el directorio de almacenamiento de comprobantes.');
+        }
+        $directorio = rtrim(trim($directorio), '/\\');
+        if (!is_dir($directorio) && !@mkdir($directorio, 0775, true) && !is_dir($directorio)) {
+            throw new RuntimeException('No se pudo crear el directorio privado de comprobantes.');
+        }
+        if (!is_writable($directorio)) {
             throw new RuntimeException('El directorio privado de comprobantes no está disponible.');
         }
+
         $nombre = bin2hex(random_bytes(16)) . '.' . $extension;
-        $destino = rtrim($directorio, '/\\') . DIRECTORY_SEPARATOR . $nombre;
+        $destino = $directorio . DIRECTORY_SEPARATOR . $nombre;
         if (!move_uploaded_file($archivo['tmp_name'], $destino)) {
             throw new RuntimeException('No se pudo almacenar el archivo.');
         }

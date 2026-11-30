@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiConciliacion } from '../../services/conciliacion.js'
+import { abrirArchivoComprobante, obtenerBlobDocumento } from '../../services/archivos.js'
 import './Conciliacion.css'
 
 const moneda = (valor) => Number(valor || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
@@ -17,6 +18,12 @@ export default function Conciliacion({ onCambiarSeccion }) {
   const [motivo, setMotivo] = useState('')
   const [mostrarRechazo, setMostrarRechazo] = useState(false)
   const [comprobaciones, setComprobaciones] = useState({ archivo: false, monto: false, cuenta: false, referencia: false })
+
+  // Estados para vista previa y descarga segura de documentos
+  const [urlBlobVisor, setUrlBlobVisor] = useState('')
+  const [cargandoVisor, setCargandoVisor] = useState(false)
+  const [errorVisor, setErrorVisor] = useState('')
+  const [abriendoDocumento, setAbriendoDocumento] = useState(false)
 
   const cargar = useCallback(async (idPreferido = null) => {
     const resultado = await apiConciliacion.listar()
@@ -48,6 +55,49 @@ export default function Conciliacion({ onCambiarSeccion }) {
   const tipo = String(actual?.tipoArchivo || '').toUpperCase()
   const url = actual ? apiConciliacion.urlArchivo(actual.idComprobante) : ''
 
+  // Carga segura del visor mediante Blob para no renderizar JSON en caso de error
+  useEffect(() => {
+    let activo = true
+    let objectUrl = ''
+
+    async function cargarVistaPrevia() {
+      setUrlBlobVisor('')
+      setErrorVisor('')
+
+      if (!actual || !url || !['PDF', 'JPG', 'JPEG', 'PNG'].includes(tipo)) {
+        return
+      }
+
+      setCargandoVisor(true)
+      try {
+        const blobUrl = await obtenerBlobDocumento(url)
+        if (activo) {
+          objectUrl = blobUrl
+          setUrlBlobVisor(blobUrl)
+        } else {
+          URL.revokeObjectURL(blobUrl)
+        }
+      } catch (err) {
+        if (activo) {
+          setErrorVisor(err.message)
+        }
+      } finally {
+        if (activo) {
+          setCargandoVisor(false)
+        }
+      }
+    }
+
+    cargarVistaPrevia()
+
+    return () => {
+      activo = false
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [actual, url, tipo])
+
   function seleccionar(id) {
     setSeleccionado(id)
     setMotivo('')
@@ -55,6 +105,20 @@ export default function Conciliacion({ onCambiarSeccion }) {
     setComprobaciones({ archivo: false, monto: false, cuenta: false, referencia: false })
     setError('')
     setAviso('')
+    setErrorVisor('')
+  }
+
+  async function manejarAbrirDocumento(endpoint, nombreFallback) {
+    if (!endpoint || abriendoDocumento) return
+    setAbriendoDocumento(true)
+    setError('')
+    try {
+      await abrirArchivoComprobante(endpoint, nombreFallback)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setAbriendoDocumento(false)
+    }
   }
 
   async function resolver(decision) {
@@ -98,7 +162,30 @@ export default function Conciliacion({ onCambiarSeccion }) {
           {!actual ? <div className="hu04-vacio">Selecciona un comprobante para revisar sus datos.</div> : <>
             <div className="hu04-panel-titulo"><div><h2>Validar comprobante <span className="hu04-folio">RCP-{String(actual.idComprobante).padStart(6, '0')}</span></h2><p>Enviado por {actual.nombres} {actual.apellidos} · {actual.fechaCarga}</p></div></div>
             <div className="hu04-detalle">
-              <div className="hu04-visor"><div className="hu04-visor-cabecera"><span>Documento · {tipo}</span><a href={url} target="_blank" rel="noreferrer">Abrir original ↗</a></div>{tipo === 'PDF' ? <iframe title="Vista previa del comprobante" src={url} /> : ['JPG', 'PNG'].includes(tipo) ? <img src={url} alt="Comprobante adjunto" /> : <p>Formato no compatible con vista previa.</p>}</div>
+              <div className="hu04-visor">
+                <div className="hu04-visor-cabecera">
+                  <span>Documento · {tipo}</span>
+                  <button
+                    type="button"
+                    className="hu04-enlace-documento"
+                    disabled={abriendoDocumento}
+                    onClick={() => manejarAbrirDocumento(url, `comprobante_${actual.idComprobante}`)}
+                  >
+                    {abriendoDocumento ? 'Abriendo...' : 'Abrir original ↗'}
+                  </button>
+                </div>
+                {cargandoVisor ? (
+                  <p className="hu04-vacio">Cargando vista previa...</p>
+                ) : errorVisor ? (
+                  <p className="hu04-vacio">{errorVisor}</p>
+                ) : tipo === 'PDF' && urlBlobVisor ? (
+                  <iframe title="Vista previa del comprobante" src={urlBlobVisor} />
+                ) : ['JPG', 'PNG', 'JPEG'].includes(tipo) && urlBlobVisor ? (
+                  <img src={urlBlobVisor} alt="Comprobante adjunto" />
+                ) : (
+                  <p>Formato no compatible con vista previa.</p>
+                )}
+              </div>
               <div className="hu04-verificacion"><h3>Datos para conciliar</h3><dl><dt>Importe declarado</dt><dd>{moneda(actual.monto)}</dd><dt>Saldo del estado de cuenta</dt><dd>{moneda(actual.saldoPendiente)}</dd><dt>Periodo</dt><dd>{actual.periodo}</dd><dt>Cuenta</dt><dd>#{actual.idEstadoCuenta}</dd><dt>Referencia bancaria</dt><dd>{actual.referenciaBancaria || 'Sin referencia'}</dd><dt>Método</dt><dd>{actual.metodoPago}</dd><dt>Estado</dt><dd>{etiquetas[actual.estadoPago]}</dd></dl><h3>Lista de verificación manual</h3><p className="hu04-nota">Revisa el archivo y confirma contra el movimiento bancario real. No se realiza OCR ni verificación bancaria automática.</p>
                 {[
                   ['archivo', 'El archivo es legible y corresponde al pago'],
@@ -108,7 +195,7 @@ export default function Conciliacion({ onCambiarSeccion }) {
                 ].map(([clave, texto]) => <label className="hu04-check" key={clave}><input type="checkbox" checked={comprobaciones[clave]} disabled={!editable || procesando} onChange={e => setComprobaciones(anterior => ({ ...anterior, [clave]: e.target.checked }))} />{texto}</label>)}
               </div>
             </div>
-            {editable ? <div className="hu04-acciones"><div className="hu04-acciones-botones"><button className="hu04-rechazar" type="button" disabled={procesando} onClick={() => setMostrarRechazo(valor => !valor)}>Rechazar</button><button className="hu04-aprobar" type="button" disabled={procesando || !verificacionesCompletas} onClick={() => resolver('aprobar')}>{procesando ? 'Procesando...' : 'Aprobar y conciliar'}</button></div>{mostrarRechazo && <div className="hu04-motivo"><label htmlFor="hu04-motivo">Motivo del rechazo (obligatorio)</label><textarea id="hu04-motivo" value={motivo} maxLength={500} onChange={e => setMotivo(e.target.value)} placeholder="Describe por qué el comprobante no es válido..." /><button type="button" className="hu04-rechazar" disabled={procesando || motivo.trim().length < 5} onClick={() => resolver('rechazar')}>Confirmar rechazo</button></div>}</div> : <div className="hu04-resuelto"><strong>Pago {etiquetas[actual.estadoPago] || actual.estadoPago}</strong>{actual.motivoRevision && <p>Observación: {actual.motivoRevision}</p>}{actual.estadoPago === 'aprobado' && <a className="hu04-aprobar" href={apiConciliacion.urlRecibo(actual.idPago)} target="_blank" rel="noreferrer">Descargar recibo PDF · {actual.referenciaRecibo}</a>}{actual.estadoPago === 'preregistrado' && <p>Primero confirma el preregistro en el módulo Comprobantes. <button className="hu04-rechazar" type="button" onClick={() => onCambiarSeccion?.("comprobantes")}>Ir a HU03.2</button></p>}</div>}
+            {editable ? <div className="hu04-acciones"><div className="hu04-acciones-botones"><button className="hu04-rechazar" type="button" disabled={procesando} onClick={() => setMostrarRechazo(valor => !valor)}>Rechazar</button><button className="hu04-aprobar" type="button" disabled={procesando || !verificacionesCompletas} onClick={() => resolver('aprobar')}>{procesando ? 'Procesando...' : 'Aprobar y conciliar'}</button></div>{mostrarRechazo && <div className="hu04-motivo"><label htmlFor="hu04-motivo">Motivo del rechazo (obligatorio)</label><textarea id="hu04-motivo" value={motivo} maxLength={500} onChange={e => setMotivo(e.target.value)} placeholder="Describe por qué el comprobante no es válido..." /><button type="button" className="hu04-rechazar" disabled={procesando || motivo.trim().length < 5} onClick={() => resolver('rechazar')}>Confirmar rechazo</button></div>}</div> : <div className="hu04-resuelto"><strong>Pago {etiquetas[actual.estadoPago] || actual.estadoPago}</strong>{actual.motivoRevision && <p>Observación: {actual.motivoRevision}</p>}{actual.estadoPago === 'aprobado' && <button type="button" className="hu04-aprobar" disabled={abriendoDocumento} onClick={() => manejarAbrirDocumento(apiConciliacion.urlRecibo(actual.idPago), `recibo_${actual.referenciaRecibo || actual.idPago}.pdf`)}>{abriendoDocumento ? 'Generando...' : `Descargar recibo PDF · ${actual.referenciaRecibo}`}</button>}{actual.estadoPago === 'preregistrado' && <p>Primero confirma el preregistro en el módulo Comprobantes. <button className="hu04-rechazar" type="button" onClick={() => onCambiarSeccion?.("comprobantes")}>Ir a HU03.2</button></p>}</div>}
           </>}
         </section>
       </div>
