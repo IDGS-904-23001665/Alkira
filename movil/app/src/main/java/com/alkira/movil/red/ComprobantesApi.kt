@@ -50,6 +50,15 @@ object ComprobantesApi {
         referencia: String,
         concepto: String
     ): String = withContext(Dispatchers.IO) {
+        if (uri == Uri.EMPTY) {
+            throw IOException("Debes adjuntar el archivo del comprobante.")
+        }
+        resolver.openInputStream(uri)?.use { stream ->
+            if (stream.available() == 0 && stream.read() == -1) {
+                throw IOException("El archivo del comprobante está vacío o no se puede leer.")
+            }
+        } ?: throw IOException("No se pudo acceder al archivo adjunto.")
+
         val extension = when (tipoMime.lowercase()) {
             "application/pdf" -> "pdf"
             "image/jpeg" -> "jpg"

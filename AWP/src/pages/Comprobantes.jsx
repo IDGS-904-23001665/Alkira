@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import './Comprobantes.css'
+import { abrirArchivoComprobante, obtenerBlobDocumento } from '../services/archivos'
 
 const etiquetasEstado = {
   pendiente: 'Pendiente',
@@ -17,6 +18,12 @@ function Comprobantes() {
   const [comprobanteSeleccionado, setComprobanteSeleccionado] = useState(null)
   const [procesandoRevision, setProcesandoRevision] = useState(false)
   const [mensajeRevision, setMensajeRevision] = useState('')
+
+  // Estados para la vista previa y apertura segura del documento
+  const [urlBlobVistaPrevia, setUrlBlobVistaPrevia] = useState('')
+  const [cargandoDocumento, setCargandoDocumento] = useState(false)
+  const [errorDocumento, setErrorDocumento] = useState('')
+  const [abriendoPestana, setAbriendoPestana] = useState(false)
 
   useEffect(() => {
     let activo = true
@@ -46,6 +53,55 @@ function Comprobantes() {
     return () => { activo = false }
   }, [])
 
+  // Cargar vista previa segura mediante Blob para evitar JSON crudo en el iframe/img
+  useEffect(() => {
+    let activo = true
+    let objectUrlGenerada = ''
+
+    async function cargarVistaPrevia() {
+      setUrlBlobVistaPrevia('')
+      setErrorDocumento('')
+
+      if (!comprobanteSeleccionado?.ruta_archivo) {
+        return
+      }
+
+      const tipo = String(comprobanteSeleccionado.tipo_archivo || '').toUpperCase()
+      if (tipo !== 'PDF' && tipo !== 'JPG' && tipo !== 'JPEG' && tipo !== 'PNG') {
+        return
+      }
+
+      setCargandoDocumento(true)
+      try {
+        const endpoint = `/api/comprobantes/archivo?id=${encodeURIComponent(comprobanteSeleccionado.id_comprobante)}`
+        const blobUrl = await obtenerBlobDocumento(endpoint)
+        if (activo) {
+          objectUrlGenerada = blobUrl
+          setUrlBlobVistaPrevia(blobUrl)
+        } else {
+          URL.revokeObjectURL(blobUrl)
+        }
+      } catch (err) {
+        if (activo) {
+          setErrorDocumento(err.message)
+        }
+      } finally {
+        if (activo) {
+          setCargandoDocumento(false)
+        }
+      }
+    }
+
+    cargarVistaPrevia()
+
+    return () => {
+      activo = false
+      if (objectUrlGenerada) {
+        URL.revokeObjectURL(objectUrlGenerada)
+      }
+    }
+  }, [comprobanteSeleccionado])
+
   const pendientes = comprobantes.filter(c => c.estado_revision === 'pendiente').length
   const aprobados = comprobantes.filter(c => c.estado_revision === 'aprobado').length
   const rechazados = comprobantes.filter(c => c.estado_revision === 'rechazado').length
@@ -63,11 +119,31 @@ function Comprobantes() {
   function abrirDetalle(comprobante) {
     setComprobanteSeleccionado(comprobante)
     setMensajeRevision('')
+    setErrorDocumento('')
   }
 
   function cerrarDetalle() {
     setComprobanteSeleccionado(null)
     setMensajeRevision('')
+    setErrorDocumento('')
+    setUrlBlobVistaPrevia('')
+  }
+
+  async function manejarAbrirEnPestana() {
+    if (!comprobanteSeleccionado || abriendoPestana) return
+
+    setAbriendoPestana(true)
+    setErrorDocumento('')
+
+    try {
+      const endpoint = `/api/comprobantes/archivo?id=${encodeURIComponent(comprobanteSeleccionado.id_comprobante)}`
+      const nombreArchivo = comprobanteSeleccionado.ruta_archivo || `comprobante_${comprobanteSeleccionado.id_comprobante}`
+      await abrirArchivoComprobante(endpoint, nombreArchivo)
+    } catch (err) {
+      setErrorDocumento(err.message)
+    } finally {
+      setAbriendoPestana(false)
+    }
   }
 
   // HU03.2: confirmar el preregistro de una transacción ya existente.
@@ -135,9 +211,6 @@ function Comprobantes() {
   }
 
   const tipoSeleccionado = String(comprobanteSeleccionado?.tipo_archivo || '').toUpperCase()
-  const urlArchivo = comprobanteSeleccionado
-    ? `/api/comprobantes/archivo?id=${encodeURIComponent(comprobanteSeleccionado.id_comprobante)}`
-    : ''
 
   return (
     <div className="hu03">
@@ -300,27 +373,36 @@ function Comprobantes() {
                   <h3>Vista previa del documento</h3>
                   <p>Comprobante protegido · {tipoSeleccionado || 'Archivo'}</p>
                 </div>
-                <a
+                <button
+                  type="button"
                   className="hu03-boton-secundario"
-                  href={urlArchivo}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  onClick={manejarAbrirEnPestana}
+                  disabled={abriendoPestana}
                 >
-                  Abrir en otra pestaña ↗
-                </a>
+                  {abriendoPestana ? 'Abriendo...' : 'Abrir en otra pestaña ↗'}
+                </button>
               </div>
+
+              {errorDocumento && (
+                <p className="hu03-aviso hu03-aviso-error" role="alert">
+                  {errorDocumento}
+                </p>
+              )}
+
               <div className="hu03-visor">
-                {tipoSeleccionado === 'PDF' ? (
+                {cargandoDocumento ? (
+                  <p role="status">Cargando vista previa del documento...</p>
+                ) : errorDocumento ? (
+                  <p>No se puede mostrar la vista previa porque el archivo no está disponible.</p>
+                ) : tipoSeleccionado === 'PDF' && urlBlobVistaPrevia ? (
                   <iframe
                     title={`Vista previa del comprobante ${comprobanteSeleccionado.id_comprobante}`}
-                    src={urlArchivo}
-                    loading="lazy"
+                    src={urlBlobVistaPrevia}
                   />
-                ) : tipoSeleccionado === 'JPG' || tipoSeleccionado === 'PNG' ? (
+                ) : (tipoSeleccionado === 'JPG' || tipoSeleccionado === 'PNG' || tipoSeleccionado === 'JPEG') && urlBlobVistaPrevia ? (
                   <img
-                    src={urlArchivo}
+                    src={urlBlobVistaPrevia}
                     alt={`Comprobante de pago ${comprobanteSeleccionado.id_comprobante}`}
-                    loading="lazy"
                   />
                 ) : (
                   <p>Formato sin vista previa disponible.</p>

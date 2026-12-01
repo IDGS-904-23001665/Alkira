@@ -50,7 +50,7 @@ fun HU03_Screen(modifier: Modifier = Modifier) {
     var concepto by rememberSaveable { mutableStateOf("") }
     var monto by rememberSaveable { mutableStateOf("") }
     var referencia by rememberSaveable { mutableStateOf("") }
-    var archivoUri by remember { mutableStateOf<Uri?>(null) }
+    var archivoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var archivo by remember { mutableStateOf<ArchivoSeleccionado?>(null) }
     var mensaje by rememberSaveable { mutableStateOf("") }
     var adeudos by remember { mutableStateOf<List<AdeudoComprobante>>(emptyList()) }
@@ -385,7 +385,7 @@ fun HU03_Screen(modifier: Modifier = Modifier) {
                 val documento = archivo
                 when {
                     seleccionado <= 0 -> mensaje = "Selecciona un adeudo real de tu contrato."
-                    uri == null || documento == null -> mensaje = "Selecciona primero un comprobante válido."
+                    uri == null || documento == null -> mensaje = "Debes adjuntar el archivo del comprobante antes de enviar."
                     concepto.isBlank() || concepto.toByteArray().size > 300 -> mensaje = "Escribe un concepto de pago corto."
                     !montoValido -> mensaje = "Escribe un monto válido, por ejemplo 750.00."
                     referencia.isBlank() || referencia.trim().length > 100 -> mensaje = "Escribe una referencia bancaria de hasta 100 caracteres."
@@ -412,7 +412,7 @@ fun HU03_Screen(modifier: Modifier = Modifier) {
                 }
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-            enabled = !enviando && !cargandoAdeudos,
+            enabled = !enviando && !cargandoAdeudos && archivoUri != null && archivo != null,
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFFC85233),
                 contentColor = Color.White
@@ -429,6 +429,14 @@ fun HU03_Screen(modifier: Modifier = Modifier) {
             }
             Text(if (enviando) "Enviando comprobante…" else "Enviar comprobante",
                 fontWeight = FontWeight.SemiBold)
+        }
+
+        if (archivoUri == null || archivo == null) {
+            Text(
+                "Adjunta el archivo del comprobante (PDF, JPG o PNG) para habilitar el envío.",
+                fontSize = 11.sp,
+                color = AlkiraTextSecondary
+            )
         }
 
         if (mensaje.isNotBlank()) {

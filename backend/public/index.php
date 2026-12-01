@@ -822,34 +822,36 @@ try {
             exit;
         }
         // Utilizar solo el nombre del archivo, nunca una ruta del navegador.
-        $nombre = basename(str_replace('\\\\', '/', $registro['ruta_archivo']));
+        $nombre = basename(str_replace('\\', '/', $registro['ruta_archivo']));
         // Solo se admiten nombres seguros y los formatos solicitados.
-        if (!preg_match('/^[a-zA-Z0-9._-]+**\\.**(pdf|jpg|jpeg|png)$/i', $nombre)) {
+        if (!preg_match('/^[a-zA-Z0-9._-]+\.(pdf|jpg|jpeg|png)$/i', $nombre)) {
             http_response_code(404);
             echo json_encode(['mensaje' => 'Archivo no disponible.']);
             exit;
         }
-        // Leer la ubicacion de los archivos desde una configuracion local privada.
-        $rutaConfiguracionComprobantes =
-            dirname(__DIR__) . '/config/comprobantes.local.php';
-        if (!is_file($rutaConfiguracionComprobantes)) {
-            throw new RuntimeException(
-                'Falta la configuración local de comprobantes.'
-            );
+        // Leer la ubicación desde ALKIRA_COMPROBANTES_DIR o configuración local privada.
+        $directorioPrivado = getenv('ALKIRA_COMPROBANTES_DIR');
+        if (!is_string($directorioPrivado) || trim($directorioPrivado) === '') {
+            $rutaConfiguracionComprobantes =
+                dirname(__DIR__) . '/config/comprobantes.local.php';
+            if (!is_file($rutaConfiguracionComprobantes)) {
+                throw new RuntimeException(
+                    'Falta la configuración de comprobantes.'
+                );
+            }
+            $configuracionComprobantes = require $rutaConfiguracionComprobantes;
+            if (
+                !is_array($configuracionComprobantes) ||
+                !is_string($configuracionComprobantes['directorioPrivado'] ?? null) ||
+                trim($configuracionComprobantes['directorioPrivado']) === ''
+            ) {
+                throw new RuntimeException(
+                    'La configuración de comprobantes es inválida.'
+                );
+            }
+            $directorioPrivado = $configuracionComprobantes['directorioPrivado'];
         }
-        $configuracionComprobantes = require $rutaConfiguracionComprobantes;
-        if (
-            !is_array($configuracionComprobantes) ||
-            !is_string($configuracionComprobantes['directorioPrivado'] ?? null) ||
-            trim($configuracionComprobantes['directorioPrivado']) === ''
-        ) {
-            throw new RuntimeException(
-                'La configuración de comprobantes es inválida.'
-            );
-        }
-        $carpeta = realpath(
-            $configuracionComprobantes['directorioPrivado']
-        );
+        $carpeta = realpath(trim($directorioPrivado));
         $archivo = $carpeta
             ? realpath($carpeta . DIRECTORY_SEPARATOR . $nombre)
             : false;
