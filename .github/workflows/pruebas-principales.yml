@@ -48,7 +48,7 @@ jobs:
           sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-curl php8.3-mbstring php8.3-xml php8.3-zip php8.3-gd
           sudo update-alternatives --set php /usr/bin/php8.3
           mkdir -p "$ALKIRA_CARPETA_LOGS"
-          php -r '$c=["servidor"=>"127.0.0.1","puerto"=>(int)getenv("PUERTO_MYSQL"),"usuario"=>"root","contrasena"=>"alkira_ci_temporal_no_produccion","baseDatos"=>"alkira_ci_sin_uso"]; file_put_contents("backend/config/baseDatos.local.php","<?php return ".var_export($c,true).";"); $db=new PDO("mysql:host=127.0.0.1;port=".$c["puerto"],$c["usuario"],$c["contrasena"],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); echo "MySQL de CI conectado\n";'
+          php -r '$c=["servidor"=>"127.0.0.1","puerto"=>getenv("PUERTO_MYSQL"),"usuario"=>"root","contrasena"=>"alkira_ci_temporal_no_produccion","baseDatos"=>"alkira_ci_sin_uso"]; file_put_contents("backend/config/baseDatos.local.php","<?php return ".var_export($c,true).";"); $db=new PDO("mysql:host=127.0.0.1;port=".$c["puerto"],$c["usuario"],$c["contrasena"],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); echo "MySQL de CI conectado\n";'
           if [[ -f backend/composer.json ]]; then
             composer install --working-dir=backend --no-interaction --prefer-dist
           fi
@@ -56,6 +56,8 @@ jobs:
         working-directory: AWP
         run: |
           npm ci
+          node node_modules/cypress/bin/cypress install
+          node node_modules/cypress/bin/cypress verify
           npm run build
       - name: Ejecutar pruebas PHP y Cypress
         run: bash scripts/ejecutar_pruebas_principales.sh
