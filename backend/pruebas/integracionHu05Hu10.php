@@ -8,7 +8,31 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $raiz = dirname(__DIR__, 2);
 $hu05 = is_file($raiz . '/backend/controllers/IncidenciasControlador.php');
 $hu10 = is_file($raiz . '/backend/controllers/AccesosQrControlador.php');
+$principales = in_array('--principales', $argv, true);
+$reportePrincipales = null;
+if ($principales) {
+    foreach ($argv as $argumento) {
+        if (str_starts_with($argumento, '--reporte=')) $reportePrincipales = substr($argumento, 10);
+    }
+    if (!$reportePrincipales || !str_starts_with($reportePrincipales, '/') || !str_ends_with($reportePrincipales, '.json') || !is_dir(dirname($reportePrincipales))) {
+        fwrite(STDERR, "Falta --reporte=/ruta/absoluta/reporte.json\n"); exit(2);
+    }
+    if (in_array('--android', $argv, true) || in_array('--solo-android', $argv, true)) {
+        fwrite(STDERR, "El modo principales solo ejecuta API y web.\n"); exit(2);
+    }
+    // No heredar conexiones, JWT ni integraciones de producción en procesos hijos.
+    foreach (array_keys(getenv()) as $variable) {
+        if (preg_match('/^(?:ALKIRA_|RAILWAY_|MYSQL|DB_|DATABASE_|FCM_|FIREBASE_|OPENAI_|GEMINI_|GOOGLE_APPLICATION_CREDENTIALS)/i', $variable)) {
+            putenv($variable);
+            unset($_ENV[$variable], $_SERVER[$variable]);
+        }
+    }
+    umask(0077);
+}
 $config = require $raiz . '/backend/config/baseDatos.local.php';
+if ($principales && (!is_array($config) || !in_array($config['servidor'] ?? null, ['localhost', '127.0.0.1', '::1'], true))) {
+    fwrite(STDERR, "Las pruebas principales requieren MySQL estrictamente local.\n"); exit(2);
+}
 $nombre = 'alkira_pruebas_' . bin2hex(random_bytes(6));
 $temporal = sys_get_temp_dir() . '/' . $nombre;
 $servidor = null;
@@ -40,6 +64,12 @@ function sql(PDO $db, string $texto): void
 {
     $texto = preg_replace('/CREATE DATABASE IF NOT EXISTS alkira\s+CHARACTER SET utf8mb4\s+COLLATE utf8mb4_unicode_ci;/i', '', $texto);
     $texto = preg_replace('/^\s*USE\s+alkira\s*;\s*$/mi', '', $texto);
+    // Los SQL revisados usan USE alkira, ya retirado arriba. Rechazar cambios de esquema residuales.
+    $sinComentarios = preg_replace('/^\s*--[^\r\n]*/m', '', $texto);
+    if (preg_match('/^\s*(?:USE\b|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|SCHEMA)\b)/mi', $sinComentarios)
+        || preg_match('/\b(?:FROM|JOIN|INTO|UPDATE|TABLE|VIEW|PROCEDURE|TRIGGER|REFERENCES)\s+(?:`alkira`|alkira)\s*\./i', $sinComentarios)) {
+        throw new RuntimeException('SQL con selección o referencia explícita a una base externa.');
+    }
     $delimitador = ';';
     $consulta = '';
     foreach (preg_split('/\R/', $texto) as $linea) {
@@ -47,7 +77,14 @@ function sql(PDO $db, string $texto): void
         if (str_starts_with(ltrim($linea), '--') || trim($linea) === '') continue;
         $consulta .= $linea . "\n";
         if (str_ends_with(rtrim($consulta), $delimitador)) {
-            $db->exec(substr(rtrim($consulta), 0, -strlen($delimitador)));
+            $sentencia = substr(rtrim($consulta), 0, -strlen($delimitador));
+            // modulo2_generacion_adeudos incluye SELECT, SHOW y EXECUTE; liberar sus resultados.
+            if (preg_match('/^\s*(?:SELECT|SHOW|EXECUTE)\b/i', $sentencia)) {
+                $resultadoSql = $db->query($sentencia);
+                $resultadoSql->closeCursor();
+            } else {
+                $db->exec($sentencia);
+            }
             $consulta = '';
         }
     }
@@ -104,13 +141,72 @@ try {
     $config['baseDatos'] = $nombre;
     $db = new PDO(sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $config['servidor'], $config['puerto'], $nombre),
         $config['usuario'], $config['contrasena'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    foreach (['schema.sql', 'backend/database/modulo2.sql', 'backend/database/modulo5.sql', 'backend/database/modulo10.sql'] as $archivo) {
-        if (is_file($raiz . '/' . $archivo)) sql($db, file_get_contents($raiz . '/' . $archivo));
+    $migraciones = ['schema.sql', 'backend/database/modulo2.sql', 'backend/database/modulo5.sql', 'backend/database/modulo10.sql'];
+    if ($principales) {
+        // Orden revisado contra los SQL originales: primero tablas base y reglas, después sus dependencias.
+        $migraciones = [
+            'schema.sql',
+            'backend/database/modulo2.sql',
+            'backend/database/modulo2_reglas_cobro.sql',
+            'backend/database/modulo2_generacion_adeudos.sql',
+            'backend/database/modulo2_recargos_mora.sql',
+            'backend/database/modulo5.sql',
+            'backend/database/modulo6_seguimiento.sql',
+            'backend/database/modulo7.sql',
+            'backend/database/modulo8.sql',
+            'backend/database/modulo9.sql',
+            'backend/database/modulo10.sql',
+        ];
+    }
+    foreach ($migraciones as $archivo) {
+        $rutaMigracion = $raiz . '/' . $archivo;
+        if (!is_file($rutaMigracion)) {
+            if ($principales) throw new RuntimeException('Falta migración obligatoria: ' . $archivo);
+            continue;
+        }
+        if ($principales && $db->query('SELECT DATABASE()')->fetchColumn() !== $nombre) {
+            throw new RuntimeException('Conexión fuera de la base temporal antes de migrar.');
+        }
+        $textoMigracion = file_get_contents($rutaMigracion);
+        if ($textoMigracion === false) throw new RuntimeException('No se pudo leer: ' . $archivo);
+        try {
+            sql($db, $textoMigracion);
+        } catch (Throwable $errorMigracion) {
+            throw new RuntimeException('Error en migración ' . $archivo . ': ' . $errorMigracion->getMessage(), 0, $errorMigracion);
+        }
+        if ($principales) {
+            if ($db->query('SELECT DATABASE()')->fetchColumn() !== $nombre) throw new RuntimeException('La migración cambió la base seleccionada.');
+            echo "MIGRACIÓN OK | $archivo\n";
+        }
+    }
+    if ($principales) {
+        foreach (['reglas_cobro', 'recargos_mora_adeudos', 'historial_estados_tickets', 'materiales_utilizados_ticket', 'hu07_destinatarios', 'hu07_opciones', 'hu07_votos', 'preguntas_frecuentes_ia'] as $tabla) {
+            $db->query('SELECT 1 FROM `' . $tabla . '` LIMIT 0')->closeCursor();
+        }
+        foreach (['sp_kdd_resumen_financiero', 'sp_kdd_resumen_financiero_filtrado', 'sp_kdd_resumen_operativo_filtrado'] as $procedimiento) {
+            $consulta = $db->prepare("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE' AND ROUTINE_NAME = ?");
+            $consulta->execute([$procedimiento]);
+            if ((int)$consulta->fetchColumn() !== 1) throw new RuntimeException('Falta procedimiento: ' . $procedimiento);
+            $consulta->closeCursor();
+        }
+        echo "ESQUEMA TEMPORAL COMPLETO | Objetos requeridos por V2 presentes.\n";
     }
     copiar($raiz . '/backend', $temporal . '/backend');
     file_put_contents($temporal . '/backend/config/baseDatos.local.php', '<?php return ' . var_export($config, true) . ';');
     $clave = bin2hex(random_bytes(32));
     file_put_contents($temporal . '/backend/config/autenticacion.local.php', '<?php return ' . var_export(['claveJwt' => $clave], true) . ';');
+    if ($principales) {
+        putenv('ALKIRA_CLAVE_JWT=' . $clave);
+        $dirComprobantes = $temporal . '/backend/documentos/comprobantes';
+        if (!is_dir($dirComprobantes)) mkdir($dirComprobantes, 0700, true);
+        putenv('ALKIRA_COMPROBANTES_DIR=' . $dirComprobantes);
+        // Comprobar la conexión que utilizará la copia de la API antes de las peticiones.
+        $verificacion = proc_open([PHP_BINARY, '-r',
+            'require $argv[1]; $db=Conexion::obtenerConexion(); exit($db->query("SELECT DATABASE()")->fetchColumn()===$argv[2] ? 0 : 1);',
+            $temporal . '/backend/config/Conexion.php', $nombre],
+            [0 => STDIN, 1 => ['file', $temporal . '/conexion.log', 'a'], 2 => ['file', $temporal . '/conexion.log', 'a']], $canalesVerificacion);
+        if (!is_resource($verificacion) || proc_close($verificacion) !== 0) throw new RuntimeException('La API copiada no confirmó la base efímera.');
+    }
     $password = bin2hex(random_bytes(16));
     $q = $db->prepare('UPDATE usuarios SET contrasena_hash = ?');
     $q->execute([password_hash($password, PASSWORD_DEFAULT)]);
@@ -337,6 +433,12 @@ try {
         comprobar(proc_close($browser) === 0, 'navegador Cypress');
     }
     echo "RESULTADO: $ok comprobaciones correctas.\n";
+    if ($principales) {
+        require __DIR__ . '/comprobacionesModulosPrincipales.php';
+        $fallosPrincipales = ejecutarComprobacionesPrincipales($db, $base, $admin, $guardia,
+            $movil[1]['token'], $id ?? 0, $reportePrincipales, $conWeb, $raiz, $password);
+        if ($fallosPrincipales > 0) $salida = 1;
+    }
 } catch (Throwable $error) {
     fwrite(STDERR, 'FALLO: ' . $error->getMessage() . "\n");
     if (in_array('--android-integral', $argv, true) && is_file($temporal . '/servidor.log')) {
@@ -345,6 +447,11 @@ try {
     $salida = 1;
 } finally {
     if (is_resource($servidor)) { proc_terminate($servidor); proc_close($servidor); }
+    if ($principales && is_file($temporal . '/servidor.log')) {
+        if (!copy($temporal . '/servidor.log', preg_replace('/\.json$/D', '', $reportePrincipales) . '-servidor-php.log')) {
+            fwrite(STDERR, "No se pudo conservar el log privado del servidor.\n"); $salida = 1;
+        }
+    }
     $db = null;
     if ($creada && preg_match('/^alkira_pruebas_[a-f0-9]{12}$/D', $nombre)) {
         $adminDb->exec("DROP DATABASE `$nombre`");

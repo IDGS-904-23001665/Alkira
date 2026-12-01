@@ -1,0 +1,38 @@
+name: ALKIRA - Disponibilidad Railway
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: alkira-monitor-railway
+  cancel-in-progress: false
+jobs:
+  disponibilidad:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      ALKIRA_CARPETA_LOGS: ${{ github.workspace }}/evidencias-railway
+      ALKIRA_RAILWAY_URL: ${{ vars.ALKIRA_RAILWAY_URL }}
+      TZ: America/Mexico_City
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comprobar salud y rutas protegidas (solo GET)
+        run: |
+          mkdir -p "$ALKIRA_CARPETA_LOGS"
+          if [[ -z "$ALKIRA_RAILWAY_URL" ]]; then
+            echo 'Falta configurar la variable ALKIRA_RAILWAY_URL en Settings > Secrets and variables > Actions > Variables.' | tee "$ALKIRA_CARPETA_LOGS/configuracion.log"
+            exit 2
+          fi
+          bash scripts/monitorear_disponibilidad_railway.sh "$ALKIRA_RAILWAY_URL"
+      - name: Guardar log del monitoreo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALKIRA-railway-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidencias-railway/*.log
+          if-no-files-found: warn
+          retention-days: 14
