@@ -1,0 +1,74 @@
+name: ALKIRA - Pruebas principales
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 13 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: alkira-pruebas-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integracion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      ALKIRA_CARPETA_LOGS: ${{ github.workspace }}/evidencias-pruebas
+      TZ: America/Mexico_City
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: alkira_ci_temporal_no_produccion
+          MYSQL_ROOT_HOST: '%'
+          TZ: America/Mexico_City
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Preparar PHP y configuración de prueba local
+        env:
+          PUERTO_MYSQL: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-curl php8.3-mbstring php8.3-xml php8.3-zip php8.3-gd
+          sudo update-alternatives --set php /usr/bin/php8.3
+          mkdir -p "$ALKIRA_CARPETA_LOGS"
+          php -r '$c=["servidor"=>"127.0.0.1","puerto"=>(int)getenv("PUERTO_MYSQL"),"usuario"=>"root","contrasena"=>"alkira_ci_temporal_no_produccion","baseDatos"=>"alkira_ci_sin_uso"]; file_put_contents("backend/config/baseDatos.local.php","<?php return ".var_export($c,true).";"); $db=new PDO("mysql:host=127.0.0.1;port=".$c["puerto"],$c["usuario"],$c["contrasena"],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); echo "MySQL de CI conectado\n";'
+          if [[ -f backend/composer.json ]]; then
+            composer install --working-dir=backend --no-interaction --prefer-dist
+          fi
+      - name: Instalar y compilar AWP
+        working-directory: AWP
+        run: |
+          npm ci
+          npm run build
+      - name: Ejecutar pruebas PHP y Cypress
+        run: bash scripts/ejecutar_pruebas_principales.sh
+      - name: Guardar evidencias de las pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALKIRA-pruebas-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            evidencias-pruebas/*.log
+            evidencias-pruebas/*.json
+            evidencias-pruebas/*-RESUMEN.txt
+            !evidencias-pruebas/*-servidor-php.log
+            AWP/cypress/screenshots/**/*.png
+          if-no-files-found: warn
+          retention-days: 14

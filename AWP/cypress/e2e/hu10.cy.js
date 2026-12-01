@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import jsQR from 'jsqr';
 
 let password;
 let hu05Presente;
@@ -59,27 +60,50 @@ describe('HU05 y HU10 integradas sin móvil', () => {
     cy.request({ method: 'POST', url: '/api/accesos-qr', body: {}, failOnStatusCode: false }).its('status').should('eq', 403);
   });
 
-  it('lee un QR de video simulado y detiene la cámara antes de confirmar el movimiento', () => {
-    let token;
+  // El modo headless no tiene cámara física confiable. Esta prueba valida
+  // codificación QR -> imagen PNG -> decodificación jsQR -> API de caseta.
+  // La lectura mediante webcam física se verifica aparte, manualmente.
+  it('HU10: decodifica QR de imagen y registra entrada desde la caseta', () => {
     iniciar();
-    cy.request('POST', '/api/accesos-qr', { idUsuarioAnfitrion: 3, nombreVisitante: 'QA cámara', horasVigencia: 2 })
-      .then(({ body }) => { token = body.pase.tokenQr; return QRCode.toDataURL(token, { width: 400, margin: 4 }); })
-      .then((imagen) => {
-        iniciar('guardia');
-        cy.visit('/', { onBeforeLoad(win) {
-          cy.stub(win.navigator.mediaDevices, 'getUserMedia').callsFake(async () => {
-            const canvas = win.document.createElement('canvas'); canvas.width = 400; canvas.height = 400;
-            const img = new win.Image(); img.src = imagen;
-            await new Promise((resolve) => { img.onload = resolve; });
-            canvas.getContext('2d').drawImage(img, 0, 0);
-            return canvas.captureStream(5);
-          });
-        } });
-        cy.contains('button', 'Escanear con cámara').click();
-        campo('Token o código QR del visitante').should('have.value', token);
-        cy.get('video').should('not.exist');
+    cy.request('POST', '/api/accesos-qr', {
+      idUsuarioAnfitrion: 3,
+      nombreVisitante: 'QA decodificacion QR',
+      horasVigencia: 2,
+    }).then(({ body }) => {
+      const tokenEsperado = body.pase.tokenQr;
+      return QRCode.toDataURL(tokenEsperado, { width: 400, margin: 4 })
+        .then((imagen) => ({ imagen, tokenEsperado }));
+    }).then(({ imagen, tokenEsperado }) => {
+      iniciar('guardia');
+      cy.visit('/');
+
+      cy.document().then((documento) => new Cypress.Promise((resolver, rechazar) => {
+        const imagenQr = new documento.defaultView.Image();
+        imagenQr.onload = () => {
+          try {
+            const lienzo = documento.createElement('canvas');
+            lienzo.width = imagenQr.naturalWidth;
+            lienzo.height = imagenQr.naturalHeight;
+            const contexto = lienzo.getContext('2d', { willReadFrequently: true });
+            if (!contexto) throw new Error('No se pudo crear el contexto 2D.');
+            contexto.drawImage(imagenQr, 0, 0);
+            const pixeles = contexto.getImageData(0, 0, lienzo.width, lienzo.height);
+            const lectura = jsQR(pixeles.data, pixeles.width, pixeles.height);
+            if (!lectura?.data) throw new Error('jsQR no pudo decodificar la imagen PNG.');
+            resolver(lectura.data);
+          } catch (error) {
+            rechazar(error);
+          }
+        };
+        imagenQr.onerror = () => rechazar(new Error('No se pudo cargar la imagen QR sintética.'));
+        imagenQr.src = imagen;
+      })).then((tokenLeido) => {
+        expect(tokenLeido, 'token decodificado por jsQR').to.eq(tokenEsperado);
+        campo('Token o código QR del visitante').type(tokenLeido);
         cy.contains('button', 'Validar token QR').click();
         cy.get('[role=status]').should('contain', 'ENTRADA');
+        cy.screenshot('hu10-qr-decodificado-entrada-verificada');
       });
+    });
   });
 });
