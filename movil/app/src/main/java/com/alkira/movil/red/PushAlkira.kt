@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -14,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.alkira.movil.BuildConfig
 import com.alkira.movil.MainActivity
+import com.alkira.movil.R
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -159,8 +161,17 @@ class AlkiraMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_IMMUTABLE
         )
 
-        val aviso = NotificationCompat.Builder(this, PushAlkira.CANAL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+        val aviso = NotificationCompat.Builder(
+            this,
+            PushAlkira.CANAL
+        )
+            .setSmallIcon(R.drawable.ic_stat_alkira)
+            .setLargeIcon(
+                BitmapFactory.decodeResource(
+                    resources,
+                    R.drawable.logo_alkira
+                )
+            )
             .setContentTitle(titulo)
             .setContentText(texto)
             .setAutoCancel(true)
