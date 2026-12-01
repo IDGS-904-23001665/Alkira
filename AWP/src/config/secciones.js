@@ -43,6 +43,13 @@ export const SECCIONES = [
     icono: 'herramienta',
   },
   {
+  id: 'tecnicos',
+  texto: 'Técnicos',
+  titulo: 'Gestión de técnicos',
+  descripcion: 'Administración del personal de mantenimiento.',
+  icono: 'usuarios',
+  },
+  {
     id: 'comprobantes',
     texto: 'Comprobantes',
     titulo: 'Carga de Comprobantes de Pago',

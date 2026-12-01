@@ -21,6 +21,7 @@ require_once dirname(__DIR__) . '/controllers/AdeudosControlador.php';
 require_once dirname(__DIR__) . '/controllers/HistorialContratosControlador.php';
 require_once dirname(__DIR__) . '/controllers/IncidenciasControlador.php';
 require_once dirname(__DIR__) . '/controllers/ResidentesControlador.php';
+require_once dirname(__DIR__) . '/controllers/TecnicosControlador.php';
 require_once dirname(__DIR__) . '/services/AutenticacionSolicitud.php';
 require_once dirname(__DIR__) . '/controllers/AccesosQrControlador.php';
 require_once dirname(__DIR__) . '/controllers/TicketsControlador.php';
@@ -171,6 +172,12 @@ $rutaResidentes = is_string($ruta) && (
         $ruta
     ) === 1
 );
+$rutaTecnicos = is_string($ruta) && (
+    preg_match(
+        '#^/api/administracion/tecnicos(?:/[1-9][0-9]*(?:/reactivar)?)?$#D',
+        $ruta
+    ) === 1
+);
 // HU04.2: rutas adicionales de conciliación de pagos.
 $rutaConciliacion = ($metodo === 'GET' && in_array($ruta, ['/api/conciliacion', '/api/conciliacion/recibo'], true))
     || ($metodo === 'POST' && in_array($ruta, ['/api/conciliacion/aprobar', '/api/conciliacion/rechazar'], true));
@@ -219,7 +226,7 @@ try {
     );
     // HU01 móvil: consulta de vivienda del usuario autenticado.
     $rutaMiVivienda = $metodo === 'GET' && $ruta === '/api/movil/mi-vivienda';
-    if (!$rutaChatbotMovil && !$rutaChatbotAdmin && !$rutaReciboMovil && !$rutaHu07 && !$rutaConciliacion && !$rutaHu01 && !$rutaResidentes && !$rutaCierreMantenimiento && !$rutaOrdenesTrabajo && !$rutaDispositivosTecnicos && !$rutaTickets && !$rutaHu05 && !$rutaHu10 && !$rutaAdeudos && !$rutaHistorialContratos && !$rutaMiVivienda && !$rutaContratosAdministrativos && !$rutaReglasCobro && !$rutaSimulacionAdeudos && !in_array([$metodo, $ruta], $rutasAutenticacion, true) && !in_array([$metodo, $ruta], $rutasKdd, true)) {
+    if (!$rutaChatbotMovil && !$rutaChatbotAdmin && !$rutaReciboMovil && !$rutaHu07 && !$rutaConciliacion && !$rutaHu01 && !$rutaResidentes && !$rutaTecnicos && !$rutaCierreMantenimiento && !$rutaOrdenesTrabajo && !$rutaDispositivosTecnicos && !$rutaTickets && !$rutaHu05 && !$rutaHu10 && !$rutaAdeudos && !$rutaHistorialContratos && !$rutaMiVivienda && !$rutaContratosAdministrativos && !$rutaReglasCobro && !$rutaSimulacionAdeudos && !in_array([$metodo, $ruta], $rutasAutenticacion, true) && !in_array([$metodo, $ruta], $rutasKdd, true)) {
         http_response_code(404);
         echo json_encode(['mensaje' => 'Ruta no encontrada.']);
         exit;
@@ -608,6 +615,33 @@ try {
         $controladorInmuebles->procesar($metodo, $ruta);
         exit;
     }
+    // CRUD administrativo de técnicos (AWP).
+    if ($rutaTecnicos) {
+        $usuario = $servicio->verificarTokenWeb(
+            $_COOKIE['alkira_token'] ?? null
+        );
+
+        if ($usuario === null) {
+            http_response_code(401);
+            echo json_encode(['mensaje' => 'Sesión no válida o vencida.']);
+            exit;
+        }
+
+        if (($usuario['tipoUsuario'] ?? null) !== 'administrador') {
+            http_response_code(403);
+            echo json_encode(['mensaje' => 'Solo administración puede gestionar técnicos.']);
+            exit;
+        }
+
+        $controladorTecnicos = new TecnicosControlador(
+            new TecnicosServicio(
+                new TecnicosRepositorio($conexion)
+            )
+        );
+        $controladorTecnicos->procesar($metodo, $ruta, $usuario);
+        exit;
+    }
+
     if ($rutaResidentes) {
         $usuario = $servicio->verificarTokenWeb(
             $_COOKIE['alkira_token'] ?? null

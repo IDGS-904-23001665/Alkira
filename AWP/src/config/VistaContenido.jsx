@@ -7,6 +7,7 @@ import Mantenimiento from '../modules/modulo6/Mantenimiento.jsx'
 import IndicadoresKdd from '../modules/modulo8/IndicadoresKdd.jsx'
 import Propiedades from '../modules/modulo1/Propiedades.jsx'
 import Residentes from '../modules/Residentes/Residentes.jsx'
+import Tecnicos from '../modules/Tecnicos/Tecnicos.jsx'
 import Comprobantes from '../pages/Comprobantes.jsx'
 import Conciliacion from '../modules/modulo4/Conciliacion.jsx'
 import SeguridadQr from '../modules/accesosQr/SeguridadQr.jsx'
@@ -84,6 +85,7 @@ const PANTALLAS = {
   residentes: Residentes,
   pagos: PagosAdministrativos,
   mantenimiento: Mantenimiento,
+  tecnicos: Tecnicos,
   comprobantes: Comprobantes,
   conciliacion: Conciliacion,
   seguridad: SeguridadQr,
